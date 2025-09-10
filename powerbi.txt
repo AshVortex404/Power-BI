@@ -1,0 +1,198 @@
+3) Integrate Sales, Inventory, Returns → create Combo Chart (Net Sales + Inventory Turnover)
+A. Load tables
+
+Home → Get data → Text/CSV → load your Sales file.
+
+If you have separate CSVs for Inventory and Returns, load those too.
+
+If not available, Home → Enter data to create tiny sample Inventory / Returns tables for exam demo.
+
+B. Prepare keys & types in Power Query
+
+Home → Transform data (Power Query).
+
+Make sure common key columns exist (e.g., OrderID or ProductID and Date) and data types are correct (Right-click header → Change Type).
+
+If a table is transactional (one row per sale) and returns are separate, use Merge; if returns are same schema and are extra rows, use Append.
+
+C. Merge returns & inventory into Sales (example using Merge)
+
+In Power Query: select Sales query → Merge Queries (or Merge as New).
+
+Choose Returns table, match on OrderID or ProductID+Date. Join kind = Left Outer (keeps all sales).
+
+Expand the needed columns from Returns (e.g., ReturnQty, ReturnAmount).
+
+Repeat to merge Inventory on ProductID+Date (or ProductID alone) and expand InventoryQty, OpeningInventory, ClosingInventory.
+
+Remove unused columns → Close & Apply.
+
+D. Create measures (DAX) — create them in Report view (Modeling → New measure)
+Total Sales = SUM( Sales[SalesAmount] )
+Total Returns = SUM( Returns[ReturnAmount] )   -- if Returns is separate
+
+-- if returns were merged into Sales:
+Total Returns = SUM( Sales[ReturnAmount] )
+
+Net Sales = [Total Sales] - [Total Returns]
+
+
+COGS and Inventory turnover (if you have cost and inventory):
+
+COGS = SUMX( Sales, Sales[Quantity] * Sales[UnitCost] )
+
+Average Inventory = 
+DIVIDE(
+  SUM( Inventory[OpeningInventory] ) + SUM( Inventory[ClosingInventory] ),
+  2
+)
+
+Inventory Turnover = DIVIDE( [COGS], [Average Inventory], 0 )
+
+
+If you only have a single Inventory[Quantity] snapshot, use:
+
+Inventory Turnover (simple) = DIVIDE( [Total Sales], AVERAGE( Inventory[Quantity] ), 0 )
+
+E. Build the Combo chart
+
+Report view → Visualizations → Line and clustered column chart (combo chart).
+
+Axis → put Date (or ProductCategory or Region).
+
+Column values → Net Sales (or Total Sales).
+
+Line values → Inventory Turnover.
+
+Format → Series → select Inventory Turnover → set Axis = Secondary (so turnover uses secondary Y).
+
+Turn on data labels / tooltips in Format pane for clarity.
+
+4) Snowflake schema: split Product → Category & Tree Map
+A. Create Product and Category tables (Power Query)
+
+In Power Query, right-click your main Products or Sales query → Reference (better than duplicate, keeps connection). Rename to Product.
+
+Keep columns: ProductID, ProductName, CategoryID, SubCategory (whatever you have). Remove other columns.
+
+Right-click Product → Reference → rename Category. Keep only CategoryID, CategoryName.
+
+In Category query: Home → Remove Rows → Remove Duplicates (so each category appears once).
+
+Close & Apply.
+
+B. Create relationship (Model view)
+
+Model view → drag Category[CategoryID] → drop on Product[CategoryID].
+
+Relationship properties: Cardinality = One (Category) ← Many (Product), Cross filter = Single (or Both if you need). Click OK.
+
+C. Create Tree Map
+
+Report → Visualizations → Tree map.
+
+Group → Category[CategoryName] (or the hierarchy: Category → SubCategory → Product).
+
+Values → Total Sales or Net Sales.
+
+To create hierarchy: in Fields pane right-click CategoryName → New hierarchy → add SubCategory, then Product.
+
+5) Architect retail DW + ETL simulation & dashboard (Cards, Line charts)
+A. Concept (quick)
+
+Fact table: SalesFact (DateKey, ProductKey, CustomerKey, Quantity, SalesAmount, UnitCost, etc.)
+
+Dimension tables: ProductDim, CustomerDim, DateDim, RegionDim.
+
+B. ETL in Power BI (how to simulate)
+
+Use Power Query as your ETL tool: extract (Get Data), transform (remove dupes, replace nulls, derive month/year columns), load (Close & Apply).
+
+To create a Date dimension: Home → Enter Data or use Transform to extract Year/Month columns from Date and keep unique dates.
+
+To simulate pipeline health, Home → Enter Data and make a tiny table:
+
+Date, JobsRun, SuccessfulJobs
+2025-09-09, 3, 3
+2025-09-10, 3, 2
+
+
+Close & Apply.
+
+C. Key dashboard visuals
+
+Cards (single-number): Insert → Card → drag [Total Sales], [Total Profit], [Total Orders].
+Profit measure example:
+
+Total Cost = SUM( Sales[Quantity] * Sales[UnitCost] )
+Total Profit = [Total Sales] - [Total Cost] - [Total Returns]   -- adapt to your fields
+
+
+Line chart (sales over time): Axis = Date[Month], Values = [Total Sales].
+
+Gauge (pipeline health): Create measure:
+
+ETL Success % = DIVIDE( SUM( ETL[SuccessfulJobs] ), SUM( ETL[JobsRun] ), 0 )
+
+
+Insert Gauge visual → Value = ETL Success % (set target = 1 or 100 depending on formatting).
+
+Cards + small charts: Arrange on one report page to build the dashboard look.
+
+6) Constellation schema + Net Profit by region/product (Combo charts)
+A. Constellation design
+
+Create multiple fact tables (each loaded as a query): SalesFact, ReturnsFact, InventoryFact, PromotionsFact.
+
+Create shared dimension tables: ProductDim, DateDim, RegionDim.
+
+Each fact table: connect to ProductDim and DateDim with many (fact) → one (dim) relationships.
+
+B. Build Net Profit measure
+
+If promotions and returns are separate tables, use measures that SUM from the correct fact tables:
+
+Total Sales = SUM( SalesFact[SalesAmount] )
+Total Returns = SUM( ReturnsFact[ReturnAmount] )
+Total PromotionCost = SUM( PromotionsFact[PromoCost] )
+Total COGS = SUMX( SalesFact, SalesFact[Quantity] * SalesFact[UnitCost] )
+
+Net Profit = [Total Sales] - [Total COGS] - [Total Returns] - [Total PromotionCost]
+
+
+Make sure the measures use explicit table names (SalesFact, ReturnsFact, etc.).
+
+C. Visualize Net Profit by Region & Product with Combo
+
+Use Clustered column and line chart (combo).
+
+Axis → Region[RegionName].
+
+Column values → Net Profit.
+
+Legend → Product[ProductName] (optional) — this will break columns by product. If many products exist, instead use Top N filter or pick a few products.
+
+Line values → could be Average Margin or Total Sales (to compare trend). If you must show Product as a line, consider using a measure like:
+
+Avg Margin per Product = DIVIDE( [Net Profit], DISTINCTCOUNT( SalesFact[ProductID] ) )
+
+
+Format → Series → send the line measure to Secondary Y if scales differ.
+
+Quick exam-friendly checklist (do these in order)
+
+Get Data → load Sales (and other CSVs or Enter Data).
+
+Transform (Power Query): set types, remove duplicates, replace nulls, merge/append.
+
+Create dimension queries (Product, Category, Date) and remove duplicates.
+
+Close & Apply.
+
+In Model: create relationships (many → one).
+
+Create measures (DAX) — use measures not calculated columns for aggregations.
+
+Build visuals: Cards → Tree Map → Combo Chart → Line Chart → Gauge.
+
+Format & save. Export to PDF if teacher requires.
